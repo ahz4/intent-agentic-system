@@ -30,12 +30,12 @@ The INTENT Core is platform-independent: ordinary project files, JSON contracts,
 
 A first working reference implementation is included. It can:
 
-- create the standard INTENT folder structure without overwriting an existing non-empty INTENT directory;
+- create the standard INTENT folder structure only when `INTENT/` does not already exist; an existing path is never overwritten;
 - create a versioned JSON graph, a JSON Schema 2020-12 contract, and core relationship registry;
 - validate graph fields, IDs, references, statuses, evidence and path boundaries;
 - perform deterministic graph traversal over verified impact-propagating relationships;
 - produce candidate-only ripple reports;
-- run an automated test suite (five tests passed in the development run).
+- run an automated test suite.
 
 It cannot yet infer all semantic relationships from source code, automatically confirm impacts, edit application code, enforce operating-system permissions, provide a complete migration system, or integrate with every AI platform. No cross-platform adapters or controlled performance evaluation are included yet. This is a working foundation, not a finished autonomous builder.
 

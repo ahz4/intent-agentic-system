@@ -29,6 +29,8 @@ intent-core validate .
 
 The initializer creates an `INTENT/` directory. Add graph nodes and relationships to `INTENT/graph/graph.json` before running a ripple query. The seed must match an existing node ID.
 
+Initialization is refused if any `INTENT/` path already exists, including an empty directory, file, or symlink. There is no `--force-empty` option. On caught failures, the initializer removes unchanged output from that attempt; an uncatchable interruption can leave staging artifacts or an incomplete new tree. No backup is created.
+
 ```bash
 intent-core ripple feature:example --project .
 ```

@@ -42,7 +42,7 @@ PROJECT/
 └── EXTENSIONS/         # approved additions, if needed
 ```
 
-The initializer creates the `INTENT` directory and listed core contents. It refuses to overwrite a non-empty existing `INTENT` directory unless an explicit force option is supplied. The application layout is not prescribed.
+The initializer creates the `INTENT` directory and listed core contents only when that path does not already exist. It refuses any existing `INTENT` path—including an empty directory, file, or symlink—and does not support a force, overwrite, or reset option. Files are staged before publication and linked without replacing existing paths. A caught failure triggers best-effort cleanup of unchanged output created by that attempt; an uncatchable interruption may leave staging artifacts or an incomplete new `INTENT` tree, and no backup is created.
 
 ## 4. Graph data contract
 
