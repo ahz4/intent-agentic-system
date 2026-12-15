@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a reproducible problem in the experimental preview
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not include credentials, personal information, proprietary code, or private project data."
+  - type: input
+    id: version
+    attributes:
+      label: INTENT version or commit
+      placeholder: "0.1.0 / commit hash"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Python version
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and relevant output
+    validations:
+      required: true
