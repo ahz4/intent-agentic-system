@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, json, hashlib, shutil, sys
+import argparse, json, hashlib, os, sys, tempfile
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,18 +33,73 @@ def json_dump(path: Path, obj):
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def init_project(root: Path, force=False):
-    root = root.resolve()
-    intent = root / "INTENT"
-    if intent.exists() and any(intent.iterdir()) and not force:
-        raise ValueError(f"{intent} already exists and is not empty; refusing to overwrite")
-    intent.mkdir(parents=True, exist_ok=True)
-    for d in CORE_DIRS:
-        (intent / d).mkdir(parents=True, exist_ok=True)
+def _same_file_state(path: Path, expected):
+    try:
+        current = path.lstat()
+    except FileNotFoundError:
+        return False
+    return (
+        current.st_dev,
+        current.st_ino,
+        current.st_size,
+        current.st_mtime_ns,
+        current.st_ctime_ns,
+    ) == (
+        expected.st_dev,
+        expected.st_ino,
+        expected.st_size,
+        expected.st_mtime_ns,
+        expected.st_ctime_ns,
+    )
+
+
+def _same_directory(path: Path, expected):
+    try:
+        current = path.lstat()
+    except FileNotFoundError:
+        return False
+    return (
+        current.st_dev == expected.st_dev
+        and current.st_ino == expected.st_ino
+        and path.is_dir()
+        and not path.is_symlink()
+    )
+
+
+def _rollback_init(intent, intent_state, created_dirs, created_files):
+    errors = []
+    for path, state in reversed(created_files):
+        try:
+            if _same_file_state(path, state):
+                path.unlink()
+            elif path.exists() or path.is_symlink():
+                errors.append(f"{path} changed and was not removed")
+        except OSError as error:
+            errors.append(f"could not remove {path}: {error}")
+    for path, state in reversed(created_dirs):
+        try:
+            if _same_directory(path, state):
+                path.rmdir()
+            elif path.exists() or path.is_symlink():
+                errors.append(f"{path} changed and was not removed")
+        except OSError as error:
+            errors.append(f"could not remove {path}: {error}")
+    if intent_state is not None:
+        try:
+            if _same_directory(intent, intent_state):
+                intent.rmdir()
+            elif intent.exists() or intent.is_symlink():
+                errors.append(f"{intent} changed and was not removed")
+        except OSError as error:
+            errors.append(f"could not remove {intent}: {error}")
+    return errors
+
+
+def _stage_init_files(staged, root):
     structure = """# INTENT project map\n\nThis file is the stable entry point for an INTENT-enabled project.\n\n- `intent-config.json`: core/schema version and project settings.\n- `graph/graph.json`: project nodes and typed relationships.\n- `graph/schema.json`: graph contract.\n- `instructions/`: project-specific instructions; must not override INTENT core invariants.\n- `workflows/`: project workflows.\n- `decisions/`: creator-approved decisions.\n- `history/`: append-only change and migration records.\n- `logs/`: operational logs; never store secrets.\n- `evaluations/`: test scenarios and results.\n- `risks/`: identified risks and mitigations.\n\nApplication folders remain project-specific. Map their concepts and paths in the graph; do not force the application into a universal layout.\n\n## Protected core rules\n\nDo not rename or delete core folders, change the graph contract, or reinterpret relationship types without a versioned migration and creator approval. Put project-specific additions in approved extension areas.\n"""
-    (intent / "STRUCTURE.md").write_text(structure, encoding="utf-8")
+    (staged / "STRUCTURE.md").write_text(structure, encoding="utf-8")
     config = {"intent_core_version": "0.1.0", "graph_schema_version": "1.0.0", "project_id": root.name or "project", "created_at": now(), "extensions": [], "policy": {"safe_mode_default": True, "require_approval_for_core_changes": True, "require_approval_for_destructive_changes": True}}
-    json_dump(intent / "intent-config.json", config)
+    json_dump(staged / "intent-config.json", config)
     schema = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": "https://intent-framework.org/schemas/graph-1.0.0.json",
@@ -66,9 +121,60 @@ def init_project(root: Path, force=False):
         },
         "x-intent": {"schema_version": "1.0.0", "required_node_fields": ["id", "type", "label", "status"], "required_relationship_fields": ["id", "from", "to", "type", "status"], "node_statuses": sorted(VALID_NODE_STATUSES), "relationship_statuses": sorted(VALID_REL_STATUSES), "relationship_types": RELATIONSHIPS, "evidence_required_for_verified": True, "path_base": "project_root"}
     }
-    json_dump(intent / "graph" / "schema.json", schema)
+    json_dump(staged / "graph" / "schema.json", schema)
     graph = {"schema_version": "1.0.0", "metadata": {"project_id": config["project_id"], "created_at": now(), "updated_at": now()}, "nodes": [], "relationships": []}
-    json_dump(intent / "graph" / "graph.json", graph)
+    json_dump(staged / "graph" / "graph.json", graph)
+
+
+def init_project(root: Path):
+    root = root.resolve()
+    intent = root / "INTENT"
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        intent.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if intent.is_symlink():
+            raise ValueError(f"{intent} is a symlink; refusing to initialize")
+        if not intent.is_dir():
+            raise ValueError(f"{intent} already exists and is not a directory; refusing to initialize")
+        raise ValueError(f"{intent} already exists; refusing to overwrite or modify it")
+
+    with tempfile.TemporaryDirectory(dir=root, prefix=".intent-init-") as temporary:
+        staged = Path(temporary) / "INTENT"
+        staged.mkdir()
+        for d in CORE_DIRS:
+            (staged / d).mkdir()
+        _stage_init_files(staged, root)
+
+        intent_state = None
+        created_dirs = []
+        created_files = []
+        try:
+            intent.mkdir()
+            intent_state = intent.lstat()
+            for d in CORE_DIRS:
+                destination = intent / d
+                destination.mkdir()
+                created_dirs.append((destination, destination.lstat()))
+            for relative in (
+                Path("STRUCTURE.md"),
+                Path("intent-config.json"),
+                Path("graph/schema.json"),
+                Path("graph/graph.json"),
+            ):
+                destination = intent / relative
+                os.link(staged / relative, destination)
+                created_files.append((destination, destination.lstat()))
+        except BaseException as error:
+            cleanup_errors = _rollback_init(intent, intent_state, created_dirs, created_files)
+            if cleanup_errors:
+                details = "; ".join(cleanup_errors)
+                raise RuntimeError(
+                    f"Initialization failed; partial output could not be fully removed: {details}"
+                ) from error
+            raise
     return intent
 
 
@@ -168,13 +274,13 @@ def ripple(root: Path, seed: str, max_depth=5, include_unverified=False):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="intent-core", description="Platform-independent INTENT Core reference tools")
     sub = p.add_subparsers(dest="cmd", required=True)
-    pi = sub.add_parser("init"); pi.add_argument("project", nargs="?", default="."); pi.add_argument("--force-empty", action="store_true")
+    pi = sub.add_parser("init"); pi.add_argument("project", nargs="?", default=".")
     pv = sub.add_parser("validate"); pv.add_argument("project", nargs="?", default=".")
     pr = sub.add_parser("ripple"); pr.add_argument("seed"); pr.add_argument("--project", default="."); pr.add_argument("--max-depth", type=int, default=5); pr.add_argument("--include-unverified", action="store_true"); pr.add_argument("--output")
     a = p.parse_args(argv); root = Path(getattr(a, "project", ".")).resolve()
     try:
         if a.cmd == "init":
-            dest = init_project(Path(a.project), a.force_empty); print(f"Initialized INTENT Core at {dest}"); return 0
+            dest = init_project(Path(a.project)); print(f"Initialized INTENT Core at {dest}"); return 0
         if a.cmd == "validate":
             errors, warnings = validate(root)
             for w in warnings: print("WARNING:", w)

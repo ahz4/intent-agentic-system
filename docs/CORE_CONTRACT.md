@@ -34,7 +34,9 @@ Interpret request and acceptance conditions; locate seed nodes; run validation; 
 
 ## Safety invariants
 
-- Initialization never overwrites a non-empty INTENT directory by default.
+- Initialization only runs when `INTENT/` does not exist. Any existing `INTENT/` path, including an empty directory, file, or symlink, is refused. The initializer does not support `--force-empty` or any overwrite/reset option.
+- Initializer files are fully staged before publication and linked into newly created paths without replacing existing names. On a caught error it removes only output from that attempt that remains unchanged; if cleanup is blocked, the error reports that partial output may remain.
+- An uncatchable interruption can leave staging artifacts or an incomplete newly created `INTENT/` tree. Initialization does not create or claim a backup, and the remaining files must be inspected before any manual cleanup or recovery.
 - Core layout/schema changes require a versioned migration and creator approval.
 - Destructive operations require explicit approval and a verified recovery point.
 - The engine never claims that a backup, test, or rollback succeeded unless verified.
